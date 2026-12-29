@@ -59,6 +59,7 @@ from typing import List
 
 
 class SQLOptimization(BaseModel):
+    
     performance_issues: List[str] = Field(
         default_factory=list,
         description="Potential performance issues in the SQL"
@@ -69,7 +70,8 @@ class SQLOptimization(BaseModel):
         description="Recommended SQL optimizations"
     )
 
-    optimized_sql: str = Field(
+    optimized_sql: str | None = Field(
+        default=None,
         description="Optimized Oracle SQL if justified; otherwise explain why no rewrite is needed"
     )
 

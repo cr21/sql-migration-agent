@@ -1,14 +1,19 @@
 
-import json
 import os
+from typing import Any
 
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
-from langchain_core.runnables import RunnableLambda, RunnableParallel
-from langsmith.types import TraceQueryParams
-from app.schemas import SQLAnalysis
-from app.prompts import sql_analysis_prompt, sql_optimization_prompt
-from typing import Any
+from langchain_core.runnables import (
+    RunnableLambda,
+    RunnableParallel,
+)
+
+from app.schemas import SQLAnalysis, SQLOptimization
+from app.prompts import (
+    sql_analysis_prompt,
+    sql_optimization_prompt,
+)
 
 load_dotenv()
 
@@ -17,24 +22,26 @@ model = ChatOpenAI(
     temperature=0
 )
 
-# Bind structured output schema
+# Structured output models
 analysis_model = model.with_structured_output(
     SQLAnalysis,
     include_raw=True
 )
 
-optimization_model = model.with_structured_output(SQLAnalysis, include_raw=True)
-
-# Create processing pipeline
-analysis_chain = (
-    sql_analysis_prompt | analysis_model
+optimization_model = model.with_structured_output(
+    SQLOptimization,
+    include_raw=True
 )
+
+# Individual chains
+analysis_chain = sql_analysis_prompt | analysis_model
 
 optimization_chain = (
     sql_optimization_prompt | optimization_model
 )
 
-# Validate input using normal Python
+
+# Step 1: Validate SQL input
 def validate_sql(data: dict) -> dict:
     sql = data.get("sql")
 
@@ -43,35 +50,39 @@ def validate_sql(data: dict) -> dict:
 
     return {"sql": sql.strip()}
 
-parallel_chain = RunnableParallel(analysis=analysis_chain,
-optimization=optimization_chain)
+
+# Step 2: Execute independent tasks in parallel
+parallel_chain = RunnableParallel(
+    analysis=analysis_chain,
+    optimization=optimization_chain
+)
 
 
-# Format combined results
+# Step 3: Extract successfully parsed results
+def extract_parsed(result: dict):
+    if result["parsing_error"] is not None:
+        raise result["parsing_error"]
+
+    parsed = result["parsed"]
+
+    if parsed is None:
+        raise ValueError("Structured output parsing failed")
+
+    return parsed
+
+
+# Step 4: Format combined results
 def format_results(results: dict) -> dict:
-    print(results)
+    analysis = extract_parsed(results["analysis"])
+    optimization = extract_parsed(results["optimization"])
+
     return {
-        "analysis": results["analysis"]['parsed'].model_dump(),
-        "optimization": results["optimization"]['parsed'].model_dump()
+        "analysis": analysis.model_dump(),
+        "optimization": optimization.model_dump()
     }
 
-# def analyze_sql(sql: str) -> SQLAnalysis:
-#     if not sql.strip():
-#         raise ValueError("SQL input cannot be empty")
 
-#     result = analysis_chain.invoke({
-#         "sql": sql
-#     })
-
-#     if result['parsing_error'] is not None:
-#         raise result['parsing_error']
-#     parsed=result['parsed']
-#     # Without include_raw, the chain returns a parsed SQLAnalysis
-#     if parsed is None:
-#         raise ValueError("Unable to parse SQL analysis response")
-#     return cast(SQLAnalysis, parsed)
-
-
+# Step 5: Compose complete pipeline
 migration_analysis_pipeline = (
     RunnableLambda(validate_sql)
     | parallel_chain
@@ -84,33 +95,47 @@ def analyze_sql(sql: str) -> dict[str, Any]:
         "sql": sql
     })
 
-def analyze_batch(l_sql:list[str]):
+
+def analyze_batch(sql_list: list[str]):
     return migration_analysis_pipeline.batch(
-        inputs=[{"sql":s} for s in l_sql],
+        inputs=[{"sql": sql} for sql in sql_list],
         return_exceptions=True,
-        config={"max_concurrency":2}
+        config={"max_concurrency": 2}
     )
 
-    
+
 if __name__ == "__main__":
-    sql = """
+
+    sql1 = """
     WITH TEMP AS (
-        select emp_id,  emp_salary, 
-            DENSE_RANK() OVER (
-                PARTITION BY emp_id 
-                ORDER BY emp_salary DESC
-            ) AS salary_rank
-        from
-        employee 
+        SELECT emp_id, emp_salary,
+               DENSE_RANK() OVER (
+                   PARTITION BY emp_id
+                   ORDER BY emp_salary DESC
+               ) AS salary_rank
+        FROM employee
     )
-    SELECT emp_id from TEMP where salary_rank=2
+    SELECT emp_id
+    FROM TEMP
+    WHERE salary_rank = 2
     """
 
     sql2 = """
-    select * from employees
+    SELECT *
+    FROM employees
     """
 
-    # result = analyze_sql(sql)
-    results = analyze_batch([sql,sql2])
-    for result in results:
-        print(result)
+    results = analyze_batch([sql1, sql2])
+
+    for index, result in enumerate(results, start=1):
+        print(f"\n--- SQL {index} ---")
+
+        if isinstance(result, Exception):
+            print(f"Processing failed: {result}")
+            continue
+
+        print("\nSQL ANALYSIS:")
+        print(result["analysis"])
+
+        print("\nSQL OPTIMIZATION:")
+        print(result["optimization"])
