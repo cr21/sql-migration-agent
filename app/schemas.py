@@ -51,3 +51,34 @@ class SQLAnalysis(BaseModel):
         default_factory=list,
         description="Potential index recommendations, with reasoning"
     )
+
+
+
+from pydantic import BaseModel, Field
+from typing import List
+
+
+class SQLOptimization(BaseModel):
+    performance_issues: List[str] = Field(
+        default_factory=list,
+        description="Potential performance issues in the SQL"
+    )
+
+    optimization_suggestions: List[str] = Field(
+        default_factory=list,
+        description="Recommended SQL optimizations"
+    )
+
+    optimized_sql: str = Field(
+        description="Optimized Oracle SQL if justified; otherwise explain why no rewrite is needed"
+    )
+
+    index_recommendations: List[str] = Field(
+        default_factory=list,
+        description="Potential index recommendations"
+    )
+
+    reasoning: List[str] = Field(
+        default_factory=list,
+        description="Reasoning behind the recommendations"
+    )
